@@ -102,6 +102,31 @@ create table if not exists notes (
   created_at timestamptz not null default now()
 );
 
+-- DM
+create table if not exists dm_conversations (
+  id              uuid        primary key default gen_random_uuid(),
+  participant_a   uuid        not null references profiles(id) on delete cascade,
+  participant_b   uuid        not null references profiles(id) on delete cascade,
+  last_message    text,
+  last_message_at timestamptz not null default now(),
+  created_at      timestamptz not null default now(),
+  constraint dm_participants_ordered check (participant_a < participant_b),
+  unique(participant_a, participant_b)
+);
+
+create table if not exists dm_messages (
+  id              uuid        primary key default gen_random_uuid(),
+  conversation_id uuid        not null references dm_conversations(id) on delete cascade,
+  sender_id       uuid        not null references profiles(id) on delete cascade,
+  content         text        not null,
+  created_at      timestamptz not null default now(),
+  read_at         timestamptz
+);
+
+create index if not exists idx_dm_conv_a    on dm_conversations(participant_a);
+create index if not exists idx_dm_conv_b    on dm_conversations(participant_b);
+create index if not exists idx_dm_msgs_conv on dm_messages(conversation_id, created_at);
+
 -- posts.image_url (後方互換) / image_urls (複数画像)
 alter table posts add column if not exists image_url  text;
 alter table posts add column if not exists image_urls text[] not null default '{}';
@@ -274,6 +299,34 @@ grant select, insert, update, delete on notes         to authenticated;
 create policy "notes_select"     on notes for select  using (auth.uid() = user_id);
 create policy "notes_insert"     on notes for insert  with check (auth.uid() = user_id);
 create policy "notes_delete"     on notes for delete  using (auth.uid() = user_id);
+
+-- dm_conversations / dm_messages
+alter table dm_conversations enable row level security;
+alter table dm_messages      enable row level security;
+
+create policy "dm_conv_select" on dm_conversations for select
+  using (auth.uid() = participant_a or auth.uid() = participant_b);
+create policy "dm_conv_insert" on dm_conversations for insert
+  with check (auth.uid() = participant_a or auth.uid() = participant_b);
+create policy "dm_conv_update" on dm_conversations for update
+  using (auth.uid() = participant_a or auth.uid() = participant_b);
+
+create policy "dm_msg_select" on dm_messages for select
+  using (exists (
+    select 1 from dm_conversations c where c.id = conversation_id
+      and (c.participant_a = auth.uid() or c.participant_b = auth.uid())
+  ));
+create policy "dm_msg_insert" on dm_messages for insert
+  with check (
+    auth.uid() = sender_id
+    and exists (
+      select 1 from dm_conversations c where c.id = conversation_id
+        and (c.participant_a = auth.uid() or c.participant_b = auth.uid())
+    )
+  );
+
+grant select, insert, update on dm_conversations to authenticated;
+grant select, insert         on dm_messages      to authenticated;
 
 -- ────────────────────────────────────────────────────────────
 -- 4. TRIGGERS  (auto-maintain count columns)

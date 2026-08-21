@@ -70,7 +70,51 @@ function formatSessionDate(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
-async function callGemini(history: ChatMessage[], userText: string): Promise<string> {
+type UserContext = {
+  profile: Profile | null;
+  notes: { date: string; content: string }[];
+  projects: { title: string; category: string | null; description: string | null }[];
+};
+
+function buildSystemPrompt(ctx?: UserContext): string {
+  let text = 'あなたはActivistem!というソーシャルアクションアプリのAIアシスタントです。ユーザーの社会活動・プロジェクト・自己成長をサポートしてください。温かく、具体的に、日本語で回答してください。URLが会話やコンテキストに含まれる場合は、その内容を参照して回答してください。';
+
+  if (!ctx) return text;
+  const { profile, notes, projects } = ctx;
+
+  if (profile) {
+    text += '\n\n【このユーザーの情報】';
+    text += `\n名前: ${profile.full_name ?? '未設定'}`;
+    if (profile.role) text += `\n役割: ${profile.role}`;
+    if (profile.bio)  text += `\n自己紹介: ${profile.bio}`;
+    if (profile.links?.filter(l => l.trim()).length) {
+      text += `\nリンク: ${profile.links.filter(l => l.trim()).join(' / ')}`;
+    }
+  }
+
+  if (notes.length > 0) {
+    text += '\n\n【最近のノート（最新5件）】';
+    notes.forEach(n => {
+      text += `\n・${n.date}: ${n.content.length > 120 ? n.content.slice(0, 120) + '…' : n.content}`;
+    });
+  }
+
+  if (projects.length > 0) {
+    text += '\n\n【参加中のプロジェクト】';
+    projects.forEach(p => {
+      text += `\n・${p.title}${p.category ? ` [${p.category}]` : ''}`;
+      if (p.description) text += `: ${p.description.length > 80 ? p.description.slice(0, 80) + '…' : p.description}`;
+    });
+  }
+
+  return text;
+}
+
+async function callGemini(
+  history: ChatMessage[],
+  userText: string,
+  ctx?: UserContext,
+): Promise<string> {
   const apiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY ?? '';
   if (!apiKey || apiKey === 'your-gemini-api-key-here') {
     throw new Error('Gemini APIキーが未設定です。.env.local の EXPO_PUBLIC_GEMINI_API_KEY を設定してください。');
@@ -86,16 +130,18 @@ async function callGemini(history: ChatMessage[], userText: string): Promise<str
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents,
-        systemInstruction: {
-          parts: [{ text: 'あなたはActivistem!というソーシャルアクションアプリのAIアシスタントです。ユーザーの社会活動・プロジェクト・自己成長をサポートしてください。温かく、具体的に、日本語で回答してください。' }],
-        },
-        generationConfig: { temperature: 0.7, maxOutputTokens: 1000 },
+        systemInstruction: { parts: [{ text: buildSystemPrompt(ctx) }] },
+        generationConfig: { temperature: 0.7, maxOutputTokens: 2000 },
       }),
     }
   );
   const data = await res.json();
   if (data.error) throw new Error(data.error.message);
-  return data.candidates?.[0]?.content?.parts?.[0]?.text ?? 'エラーが発生しました。';
+  // urlContext のレスポンスは複数 parts になる場合があるため結合
+  const parts: string[] = (data.candidates?.[0]?.content?.parts ?? [])
+    .map((p: any) => p.text ?? '')
+    .filter(Boolean);
+  return parts.join('') || 'エラーが発生しました。';
 }
 
 export default function MyDataScreen() {
@@ -446,6 +492,32 @@ export default function MyDataScreen() {
     setLoadingChatMessages(false);
   }, []);
 
+  const fetchUserContext = useCallback(async (): Promise<UserContext> => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { profile, notes: [], projects: [] };
+
+    const [notesRes, projectsRes] = await Promise.all([
+      supabase
+        .from('notes')
+        .select('date, content')
+        .eq('user_id', user.id)
+        .order('date', { ascending: false })
+        .limit(5),
+      supabase
+        .from('project_members')
+        .select('project_id, projects(title, category, description)')
+        .eq('user_id', user.id)
+        .limit(10),
+    ]);
+
+    const recentNotes = (notesRes.data ?? []) as { date: string; content: string }[];
+    const joinedProjects = (projectsRes.data ?? [])
+      .map((m: any) => m.projects)
+      .filter(Boolean) as { title: string; category: string | null; description: string | null }[];
+
+    return { profile, notes: recentNotes, projects: joinedProjects };
+  }, [profile]);
+
   const openSession = async (session: ChatSession) => {
     setCurrentSession(session);
     setChatMessages([]);
@@ -505,7 +577,8 @@ export default function MyDataScreen() {
     }
 
     try {
-      const aiText = await callGemini(updatedMessages, text);
+      const ctx = await fetchUserContext();
+      const aiText = await callGemini(updatedMessages, text, ctx);
       const { data: aiMsgData } = await supabase
         .from('chat_messages')
         .insert({ session_id: currentSession.id, user_id: user.id, role: 'model', content: aiText })

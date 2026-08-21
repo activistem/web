@@ -41,13 +41,8 @@ type FeedPostProps = {
   visible?: boolean;
 };
 
-function toThumb(url: string, width = 800): string {
-  const base = url.replace(
-    '/storage/v1/object/public/',
-    '/storage/v1/render/image/public/'
-  );
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}width=${width}&resize=contain&quality=80`;
+function toThumb(url: string, _width = 800): string {
+  return url;
 }
 
 function ImageCarousel({ urls, visible }: { urls: string[]; visible: boolean }) {
@@ -229,9 +224,13 @@ const FeedPost = React.memo(function FeedPost({
             </Text>
           )}
           {hashtags.length > 0 && (
-            <Text style={styles.hashtagLine}>
-              {hashtags.map(t => `#${t}`).join(' ')}
-            </Text>
+            <View style={styles.hashtagRow}>
+              {hashtags.map((t, i) => (
+                <View key={i} style={styles.hashtagChip}>
+                  <Text style={styles.hashtagChipText}>#{t}</Text>
+                </View>
+              ))}
+            </View>
           )}
         </View>
       )}
@@ -348,6 +347,13 @@ function makeStyles(c: AppColors) {
     captionText: { color: c.textBody, fontSize: 13, lineHeight: 19 },
     captionAuthor: { fontWeight: '700', color: c.text },
     captionLink: { color: c.primary2, textDecorationLine: 'underline' },
-    hashtagLine: { color: c.primary2, fontSize: 12, lineHeight: 18 },
+    hashtagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+    hashtagChip: {
+      backgroundColor: c.primary2 + '1A',
+      borderRadius: 20,
+      paddingHorizontal: 10,
+      paddingVertical: 3,
+    },
+    hashtagChipText: { color: c.primary2, fontSize: 12, fontWeight: '600' },
   });
 }
