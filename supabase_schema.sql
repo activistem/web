@@ -127,6 +127,67 @@ create index if not exists idx_dm_conv_a    on dm_conversations(participant_a);
 create index if not exists idx_dm_conv_b    on dm_conversations(participant_b);
 create index if not exists idx_dm_msgs_conv on dm_messages(conversation_id, created_at);
 
+-- グループチャット
+create table if not exists group_chats (
+  id              uuid        primary key default gen_random_uuid(),
+  name            text        not null,
+  description     text,
+  created_by      uuid        not null references profiles(id) on delete cascade,
+  last_message    text,
+  last_message_at timestamptz not null default now(),
+  created_at      timestamptz not null default now()
+);
+
+create table if not exists group_members (
+  group_id   uuid not null references group_chats(id) on delete cascade,
+  user_id    uuid not null references profiles(id) on delete cascade,
+  joined_at  timestamptz not null default now(),
+  primary key (group_id, user_id)
+);
+
+create table if not exists group_messages (
+  id         uuid        primary key default gen_random_uuid(),
+  group_id   uuid        not null references group_chats(id) on delete cascade,
+  sender_id  uuid        not null references profiles(id) on delete cascade,
+  content    text        not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_group_members_user on group_members(user_id);
+create index if not exists idx_group_messages     on group_messages(group_id, created_at);
+
+alter table group_chats    enable row level security;
+alter table group_members  enable row level security;
+alter table group_messages enable row level security;
+
+create policy "gc_select" on group_chats for select
+  using (exists (select 1 from group_members m where m.group_id = id and m.user_id = auth.uid()));
+create policy "gc_insert" on group_chats for insert
+  with check (auth.uid() = created_by);
+create policy "gc_update" on group_chats for update
+  using (auth.uid() = created_by);
+
+create policy "gm_select" on group_members for select
+  using (exists (select 1 from group_members m where m.group_id = group_id and m.user_id = auth.uid()));
+create policy "gm_insert" on group_members for insert
+  with check (auth.uid() = user_id or exists (
+    select 1 from group_chats g where g.id = group_id and g.created_by = auth.uid()
+  ));
+create policy "gm_delete" on group_members for delete
+  using (auth.uid() = user_id);
+
+create policy "gmsg_select" on group_messages for select
+  using (exists (select 1 from group_members m where m.group_id = group_id and m.user_id = auth.uid()));
+create policy "gmsg_insert" on group_messages for insert
+  with check (
+    auth.uid() = sender_id and
+    exists (select 1 from group_members m where m.group_id = group_id and m.user_id = auth.uid())
+  );
+
+grant select, insert, update on group_chats    to authenticated;
+grant select, insert, delete  on group_members  to authenticated;
+grant select, insert          on group_messages to authenticated;
+
 -- posts.image_url (後方互換) / image_urls (複数画像)
 alter table posts add column if not exists image_url  text;
 alter table posts add column if not exists image_urls text[] not null default '{}';

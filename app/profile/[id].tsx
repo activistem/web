@@ -28,6 +28,17 @@ type Profile = {
   projects_count: number;
 };
 
+type Project = {
+  id: string;
+  title: string;
+  description: string | null;
+  category: string | null;
+  category_color: string;
+  progress: number;
+  deadline: string | null;
+  members_count: number;
+};
+
 export default function ProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const colors = useColors();
@@ -35,19 +46,26 @@ export default function ProfileScreen() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [followingCount, setFollowingCount] = useState(0);
+  const [projects, setProjects] = useState<Project[]>([]);
 
   useEffect(() => {
     if (!id) return;
     (async () => {
-      const [profileResult, followingResult] = await Promise.all([
+      const [profileResult, followingResult, projectsResult] = await Promise.all([
         supabase.from('profiles').select('*').eq('id', id).single(),
         supabase
           .from('connections')
           .select('*', { count: 'exact', head: true })
           .eq('follower_id', id),
+        supabase
+          .from('projects')
+          .select('id, title, description, category, category_color, progress, deadline, members_count')
+          .eq('owner_id', id)
+          .order('created_at', { ascending: false }),
       ]);
       if (profileResult.data) setProfile(profileResult.data as Profile);
       setFollowingCount(followingResult.count ?? 0);
+      if (projectsResult.data) setProjects(projectsResult.data as Project[]);
       setLoading(false);
     })();
   }, [id]);
@@ -148,6 +166,36 @@ export default function ProfileScreen() {
               ))}
             </View>
           ) : null}
+
+          {/* プロジェクト */}
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>プロジェクト</Text>
+            {projects.length === 0 ? (
+              <View style={styles.emptyProjects}>
+                <Text style={styles.emptyProjectsText}>プロジェクトはまだありません</Text>
+              </View>
+            ) : (
+              projects.map((proj, i) => (
+                <View key={proj.id} style={[styles.projectCard, i > 0 && { marginTop: 10 }]}>
+                  <View style={styles.projectHeader}>
+                    <View style={[styles.categoryBadge, { backgroundColor: proj.category_color + '22' }]}>
+                      <Text style={[styles.categoryText, { color: proj.category_color }]}>{proj.category ?? 'その他'}</Text>
+                    </View>
+                    {proj.deadline ? <Text style={styles.deadlineText}>〆 {proj.deadline}</Text> : null}
+                  </View>
+                  <Text style={styles.projectTitle} numberOfLines={2}>{proj.title}</Text>
+                  {proj.description ? <Text style={styles.projectDesc} numberOfLines={2}>{proj.description}</Text> : null}
+                  <View style={styles.progressRow}>
+                    <View style={styles.progressBg}>
+                      <View style={[styles.progressFill, { width: `${proj.progress}%` as any, backgroundColor: proj.category_color }]} />
+                    </View>
+                    <Text style={styles.progressLabel}>{proj.progress}%</Text>
+                  </View>
+                  <Text style={styles.membersText}>👥 {proj.members_count}人</Text>
+                </View>
+              ))
+            )}
+          </View>
         </ScrollView>
       )}
     </SafeAreaView>
@@ -206,5 +254,22 @@ function makeStyles(c: AppColors) {
     linkIcon: { fontSize: 16 },
     linkText: { flex: 1, color: c.primary2, fontSize: 13 },
     linkArrow: { color: c.primary2, fontSize: 14 },
+    emptyProjects: { paddingVertical: 20, alignItems: 'center' },
+    emptyProjectsText: { color: c.muted, fontSize: 13 },
+    projectCard: {
+      backgroundColor: c.card, borderWidth: 1, borderColor: c.cardBorder,
+      borderRadius: 14, padding: 14,
+    },
+    projectHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+    categoryBadge: { borderRadius: 20, paddingHorizontal: 10, paddingVertical: 3 },
+    categoryText: { fontSize: 11, fontWeight: '700' },
+    deadlineText: { fontSize: 11, color: c.muted },
+    projectTitle: { fontSize: 15, fontWeight: '800', color: c.text, marginBottom: 4 },
+    projectDesc: { fontSize: 12, color: c.muted, lineHeight: 18, marginBottom: 10 },
+    progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
+    progressBg: { flex: 1, height: 6, backgroundColor: c.glassBorder, borderRadius: 3, overflow: 'hidden' },
+    progressFill: { height: 6, borderRadius: 3 },
+    progressLabel: { fontSize: 11, color: c.muted, width: 30, textAlign: 'right' },
+    membersText: { fontSize: 11, color: c.muted },
   });
 }

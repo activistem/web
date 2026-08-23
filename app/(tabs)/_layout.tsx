@@ -57,8 +57,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="projects"
         options={{
-          title: 'プロジェクト',
-          tabBarIcon: ({ focused }) => <TabIcon label="プロジェクト" emoji="📁" focused={focused} />,
+          href: null,
         }}
       />
       <Tabs.Screen
