@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { uploadPostImages } from '../../lib/uploadImage';
 import AppHeader from '../../components/AppHeader';
 import { useColors } from '../../lib/ThemeContext';
 import { AppColors } from '../../constants/Colors';
@@ -185,6 +186,8 @@ export default function MyDataScreen() {
   const [recordTitle, setRecordTitle] = useState('');
   const [recordContent, setRecordContent] = useState('');
   const [recordPosting, setRecordPosting] = useState(false);
+  const [recordImages, setRecordImages] = useState<string[]>([]);
+  const [recordUploadProgress, setRecordUploadProgress] = useState('');
 
   const fetchNotes = useCallback(async () => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -221,11 +224,51 @@ export default function MyDataScreen() {
     if (activeTab === 'activity') fetchRecords();
   }, [activeTab, fetchRecords]);
 
+  const handlePickRecordImage = async () => {
+    if (recordImages.length >= 4) {
+      Alert.alert('上限', '画像は最大4枚まで追加できます。');
+      return;
+    }
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('権限が必要です', 'フォトライブラリへのアクセスを許可してください。');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsMultipleSelection: true,
+      selectionLimit: 4 - recordImages.length,
+      quality: 1,
+    });
+    if (!result.canceled && result.assets.length > 0) {
+      setRecordImages(prev => [...prev, ...result.assets.map(a => a.uri)].slice(0, 4));
+    }
+  };
+
   const handleSaveRecord = async () => {
     if (!recordTitle.trim() || !recordContent.trim()) return;
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
     setRecordPosting(true);
+
+    let imageUrls: string[] = [];
+    if (recordImages.length > 0) {
+      setRecordUploadProgress(`画像をアップロード中... (0/${recordImages.length})`);
+      try {
+        imageUrls = await uploadPostImages(
+          recordImages,
+          user.id,
+          (done, total) => setRecordUploadProgress(`画像をアップロード中... (${done}/${total})`),
+        );
+        setRecordUploadProgress('');
+      } catch (e: any) {
+        setRecordPosting(false);
+        setRecordUploadProgress('');
+        Alert.alert('画像アップロードエラー', e.message);
+        return;
+      }
+    }
+
     const { data, error } = await supabase
       .from('posts')
       .insert({
@@ -234,6 +277,8 @@ export default function MyDataScreen() {
         hashtags: [],
         post_type: 'record',
         activity_title: recordTitle.trim(),
+        image_url: imageUrls[0] ?? null,
+        image_urls: imageUrls,
       })
       .select('id, activity_title, content, created_at')
       .single();
@@ -246,6 +291,7 @@ export default function MyDataScreen() {
       setRecords(prev => [data as ActivityRecord, ...prev]);
       setRecordTitle('');
       setRecordContent('');
+      setRecordImages([]);
     }
   };
 
@@ -1124,7 +1170,7 @@ export default function MyDataScreen() {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.noteTemplate}>
-            <Text style={styles.noteTemplateTitle}>🏅 活動実績を追加</Text>
+            <Text style={styles.noteTemplateTitle}>活動実績を追加</Text>
             <TextInput
               style={styles.fieldInput}
               value={recordTitle}
@@ -1145,19 +1191,53 @@ export default function MyDataScreen() {
               textAlignVertical="top"
               maxLength={500}
             />
-            <View style={styles.noteSaveRow}>
-              <Text style={styles.noteCharCount}>{recordContent.length} / 500</Text>
+
+            {/* 画像プレビュー */}
+            {recordImages.length > 0 && (
+              <View style={styles.imageStrip}>
+                {recordImages.map((uri, i) => (
+                  <View key={i} style={styles.thumbWrap}>
+                    <Image source={{ uri }} style={styles.thumb} resizeMode="cover" />
+                    <TouchableOpacity
+                      style={styles.thumbRemove}
+                      onPress={() => setRecordImages(prev => prev.filter((_, idx) => idx !== i))}
+                    >
+                      <Text style={styles.thumbRemoveText}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {recordUploadProgress !== '' && (
+              <View style={styles.progressRow}>
+                <ActivityIndicator color={colors.primary} size="small" />
+                <Text style={styles.progressText}>{recordUploadProgress}</Text>
+              </View>
+            )}
+
+            <View style={styles.recordActions}>
               <TouchableOpacity
-                style={[styles.noteSaveBtn, (!recordTitle.trim() || !recordContent.trim() || recordPosting) && styles.noteSaveBtnDisabled]}
-                onPress={handleSaveRecord}
-                disabled={!recordTitle.trim() || !recordContent.trim() || recordPosting}
+                style={styles.imagePickerBtn}
+                onPress={handlePickRecordImage}
+                disabled={recordPosting}
               >
-                {recordPosting
-                  ? <ActivityIndicator color="#fff" size="small" />
-                  : <Text style={styles.noteSaveBtnText}>投稿する</Text>}
+                <Text style={styles.imagePickerBtnText}>画像を追加 ({recordImages.length}/4)</Text>
               </TouchableOpacity>
+              <View style={styles.postRight}>
+                <Text style={styles.noteCharCount}>{recordContent.length} / 500</Text>
+                <TouchableOpacity
+                  style={[styles.noteSaveBtn, (!recordTitle.trim() || !recordContent.trim() || recordPosting) && styles.noteSaveBtnDisabled]}
+                  onPress={handleSaveRecord}
+                  disabled={!recordTitle.trim() || !recordContent.trim() || recordPosting}
+                >
+                  {recordPosting
+                    ? <ActivityIndicator color="#fff" size="small" />
+                    : <Text style={styles.noteSaveBtnText}>投稿する</Text>}
+                </TouchableOpacity>
+              </View>
             </View>
-            <Text style={styles.recordHint}>✓ タイムラインにも自動で投稿されます</Text>
+            <Text style={styles.recordHint}>タイムラインにも自動で投稿されます</Text>
           </View>
 
           {loadingRecords ? (
@@ -1560,6 +1640,25 @@ function makeStyles(c: AppColors) {
     noteCardDeleteBtn: { color: c.overlay30, fontSize: 12 },
     noteCardContent: { color: c.textBody, fontSize: 14, lineHeight: 22 },
     recordHint: { color: c.muted, fontSize: 11, marginTop: 8 },
+    imageStrip: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+    thumbWrap: { position: 'relative' },
+    thumb: { width: 72, height: 72, borderRadius: 8 },
+    thumbRemove: {
+      position: 'absolute', top: -6, right: -6,
+      width: 20, height: 20, borderRadius: 10,
+      backgroundColor: 'rgba(0,0,0,0.65)',
+      alignItems: 'center', justifyContent: 'center',
+    },
+    thumbRemoveText: { color: '#fff', fontSize: 10, fontWeight: '700' },
+    progressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
+    progressText: { color: c.muted, fontSize: 12 },
+    recordActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10 },
+    postRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    imagePickerBtn: {
+      paddingHorizontal: 12, paddingVertical: 6,
+      borderRadius: 8, borderWidth: 1, borderColor: c.cardBorder,
+    },
+    imagePickerBtnText: { color: c.muted, fontSize: 12 },
     recordCard: {
       backgroundColor: c.card, borderWidth: 1, borderColor: c.cardBorder,
       borderLeftWidth: 3, borderLeftColor: '#F59E0B',

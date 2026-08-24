@@ -14,7 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { uploadPostImages } from '../../lib/uploadImage';
 import AppHeader from '../../components/AppHeader';
 import FeedPost from '../../components/FeedPost';
 import { useColors } from '../../lib/ThemeContext';
@@ -63,49 +63,6 @@ function timeAgo(isoString: string): string {
   return `${Math.floor(h / 24)}日前`;
 }
 
-// 1枚分を圧縮して Storage へアップロード
-async function uploadOne(localUri: string, userId: string, index: number): Promise<string> {
-  const imageRef = await ImageManipulator.manipulate(localUri)
-    .resize({ width: 1200 })
-    .renderAsync();
-  const compressed = await imageRef.saveAsync({ compress: 0.75, format: SaveFormat.JPEG });
-
-  // blob URLを fetch した直後に revoke してメモリを解放
-  const response = await fetch(compressed.uri);
-  const blob = await response.blob();
-  if (compressed.uri.startsWith('blob:')) {
-    URL.revokeObjectURL(compressed.uri);
-  }
-
-  // web では canvas のピクセルバッファも明示的に解放
-  const canvas = (imageRef as any).canvas as HTMLCanvasElement | undefined;
-  if (canvas) { canvas.width = 0; canvas.height = 0; }
-
-  const fileName = `${userId}/${Date.now()}_${index}.jpg`;
-
-  const { error } = await supabase.storage
-    .from('post-images')
-    .upload(fileName, blob, { contentType: 'image/jpeg', upsert: false });
-
-  if (error) throw new Error(`画像${index + 1}: ${error.message}`);
-
-  const { data: urlData } = supabase.storage.from('post-images').getPublicUrl(fileName);
-  return urlData.publicUrl;
-}
-
-// 複数枚を順番にアップロード（メモリ負荷を避けるため直列）
-async function uploadImages(
-  localUris: string[],
-  userId: string,
-  onProgress: (done: number, total: number) => void,
-): Promise<string[]> {
-  const urls: string[] = [];
-  for (let i = 0; i < localUris.length; i++) {
-    urls.push(await uploadOne(localUris[i], userId, i));
-    onProgress(i + 1, localUris.length);
-  }
-  return urls;
-}
 
 export default function BroadcastScreen() {
   const [postText, setPostText] = useState('');
@@ -282,7 +239,7 @@ export default function BroadcastScreen() {
     if (selectedImages.length > 0) {
       setUploadProgress(`画像をアップロード中... (0/${selectedImages.length})`);
       try {
-        imageUrls = await uploadImages(
+        imageUrls = await uploadPostImages(
           selectedImages,
           user.id,
           (done, total) => setUploadProgress(`画像をアップロード中... (${done}/${total})`),

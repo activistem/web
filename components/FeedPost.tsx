@@ -183,7 +183,7 @@ const FeedPost = React.memo(function FeedPost({
       {/* 実績バッジ */}
       {isRecord && (
         <View style={styles.recordBanner}>
-          <Text style={styles.recordBannerText}>🏅 活動実績</Text>
+          <Text style={styles.recordBannerText}>活動実績</Text>
         </View>
       )}
 
