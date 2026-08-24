@@ -23,6 +23,14 @@ import { supabase } from '../../lib/supabase';
 
 const MAX_IMAGES = 4;
 
+type MentionProfile = {
+  id: string;
+  username: string;
+  full_name: string;
+  avatar_color: string;
+  avatar_url: string | null;
+};
+
 type Post = {
   id: string;
   user_id: string;
@@ -103,6 +111,9 @@ export default function BroadcastScreen() {
   const [postText, setPostText] = useState('');
   const [postType, setPostType] = useState<'post' | 'record'>('post');
   const [activityTitle, setActivityTitle] = useState('');
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionResults, setMentionResults] = useState<MentionProfile[]>([]);
+  const [mentionSearching, setMentionSearching] = useState(false);
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -119,6 +130,40 @@ export default function BroadcastScreen() {
   }).current;
 
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 10, minimumViewTime: 0 }).current;
+
+  // メンション検出: テキスト末尾の @word を検索クエリとして返す
+  const detectMention = useCallback((text: string) => {
+    const match = text.match(/@([^\s@]*)$/);
+    setMentionQuery(match ? match[1] : null);
+    if (!match) setMentionResults([]);
+  }, []);
+
+  useEffect(() => {
+    if (mentionQuery === null || mentionQuery === '') {
+      setMentionResults([]);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      setMentionSearching(true);
+      const { data } = await supabase
+        .from('profiles')
+        .select('id, username, full_name, avatar_color, avatar_url')
+        .ilike('username', `%${mentionQuery}%`)
+        .limit(6);
+      if (!cancelled) {
+        setMentionResults((data as MentionProfile[]) ?? []);
+        setMentionSearching(false);
+      }
+    }, 200);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [mentionQuery]);
+
+  const insertMention = useCallback((profile: MentionProfile) => {
+    setPostText(prev => prev.replace(/@([^\s@]*)$/, `@${profile.username} `));
+    setMentionQuery(null);
+    setMentionResults([]);
+  }, []);
 
   const fetchPosts = useCallback(async () => {
     // image_urls を明示的に含めることで、カラムが存在しない場合は error になりフォールバックへ進む
@@ -326,12 +371,34 @@ export default function BroadcastScreen() {
           />
         )}
 
+        {/* メンション候補ドロップダウン */}
+        {mentionQuery !== null && (mentionSearching || mentionResults.length > 0) && (
+          <View style={styles.mentionDropdown}>
+            {mentionSearching && mentionResults.length === 0 && (
+              <ActivityIndicator color={colors.primary} size="small" style={{ padding: 10 }} />
+            )}
+            {mentionResults.map(p => (
+              <TouchableOpacity key={p.id} style={styles.mentionItem} onPress={() => insertMention(p)}>
+                <View style={[styles.mentionAvatar, { backgroundColor: p.avatar_color }]}>
+                  {p.avatar_url
+                    ? <Image source={{ uri: p.avatar_url }} style={styles.mentionAvatarImg} />
+                    : <Text style={styles.mentionAvatarText}>{(p.full_name || '?')[0].toUpperCase()}</Text>}
+                </View>
+                <View>
+                  <Text style={styles.mentionName}>{p.full_name}</Text>
+                  <Text style={styles.mentionUsername}>@{p.username}</Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
         <TextInput
           style={styles.postInput}
-          placeholder={postType === 'record' ? '成果・学びを書きましょう...' : '今日の活動や気づきをシェアしましょう... (#タグ も使えます)'}
+          placeholder={postType === 'record' ? '成果・学びを書きましょう...' : '今日の活動や気づきをシェアしましょう... (@メンション #タグ も使えます)'}
           placeholderTextColor="rgba(255,255,255,0.2)"
           value={postText}
-          onChangeText={setPostText}
+          onChangeText={(text) => { setPostText(text); detectMention(text); }}
           multiline
           numberOfLines={3}
           maxLength={500}
@@ -461,6 +528,13 @@ function makeStyles(c: AppColors) {
       marginHorizontal: 16,
       marginBottom: 20,
     },
+    mentionDropdown: { backgroundColor: c.surface, borderRadius: 10, borderWidth: 1, borderColor: c.cardBorder, marginBottom: 8, overflow: 'hidden' },
+    mentionItem: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.divider },
+    mentionAvatar: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+    mentionAvatarImg: { width: 30, height: 30 },
+    mentionAvatarText: { color: '#fff', fontWeight: '700', fontSize: 12 },
+    mentionName: { fontSize: 13, fontWeight: '600', color: c.text },
+    mentionUsername: { fontSize: 11, color: c.muted },
     typeToggle: { flexDirection: 'row', gap: 6, marginBottom: 12 },
     typeBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, borderWidth: 1, borderColor: `${c.glassBorder}`, backgroundColor: 'transparent' },
     typeBtnActive: { backgroundColor: c.primary, borderColor: c.primary },

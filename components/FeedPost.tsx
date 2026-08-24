@@ -1,22 +1,30 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Dimensions, Image, Modal, Pressable, Linking } from 'react-native';
 import { router } from 'expo-router';
 import { useColors } from '../lib/ThemeContext';
 import { AppColors } from '../constants/Colors';
+import { supabase } from '../lib/supabase';
 
-const URL_REGEX = /https?:\/\/[^\s]+/g;
+type TextPart = { text: string; type: 'text' | 'url' | 'mention'; username?: string };
 
-function parseLinks(text: string): { text: string; isUrl: boolean }[] {
-  const parts: { text: string; isUrl: boolean }[] = [];
+// URL と @mention を同時にパース
+const CONTENT_REGEX = /https?:\/\/[^\s]+|@([a-zA-Z0-9_]+)/g;
+
+function parseContent(text: string): TextPart[] {
+  const parts: TextPart[] = [];
   let lastIndex = 0;
-  URL_REGEX.lastIndex = 0;
+  CONTENT_REGEX.lastIndex = 0;
   let match;
-  while ((match = URL_REGEX.exec(text)) !== null) {
-    if (match.index > lastIndex) parts.push({ text: text.slice(lastIndex, match.index), isUrl: false });
-    parts.push({ text: match[0], isUrl: true });
+  while ((match = CONTENT_REGEX.exec(text)) !== null) {
+    if (match.index > lastIndex) parts.push({ text: text.slice(lastIndex, match.index), type: 'text' });
+    if (match[1] !== undefined) {
+      parts.push({ text: match[0], type: 'mention', username: match[1] });
+    } else {
+      parts.push({ text: match[0], type: 'url' });
+    }
     lastIndex = match.index + match[0].length;
   }
-  if (lastIndex < text.length) parts.push({ text: text.slice(lastIndex), isUrl: false });
+  if (lastIndex < text.length) parts.push({ text: text.slice(lastIndex), type: 'text' });
   return parts;
 }
 
@@ -165,6 +173,11 @@ const FeedPost = React.memo(function FeedPost({
     }
   };
 
+  const handleMentionPress = useCallback(async (username: string) => {
+    const { data } = await supabase.from('profiles').select('id').eq('username', username).single();
+    if (data?.id) router.push(`/profile/${data.id}`);
+  }, []);
+
   return (
     <View style={[styles.card, isRecord && styles.cardRecord]}>
       {/* 実績バッジ */}
@@ -228,19 +241,23 @@ const FeedPost = React.memo(function FeedPost({
           {body.length > 0 && (
             <Text style={styles.captionText}>
               {!isRecord && <Text style={styles.captionAuthor}>{authorName} </Text>}
-              {parseLinks(body).map((part, i) =>
-                part.isUrl ? (
-                  <Text
-                    key={i}
-                    style={styles.captionLink}
-                    onPress={() => Linking.openURL(part.text).catch(() => {})}
-                  >
-                    {part.text}
-                  </Text>
-                ) : (
-                  <Text key={i}>{part.text}</Text>
-                )
-              )}
+              {parseContent(body).map((part, i) => {
+                if (part.type === 'url') {
+                  return (
+                    <Text key={i} style={styles.captionLink} onPress={() => Linking.openURL(part.text).catch(() => {})}>
+                      {part.text}
+                    </Text>
+                  );
+                }
+                if (part.type === 'mention') {
+                  return (
+                    <Text key={i} style={styles.captionMention} onPress={() => handleMentionPress(part.username!)}>
+                      {part.text}
+                    </Text>
+                  );
+                }
+                return <Text key={i}>{part.text}</Text>;
+              })}
             </Text>
           )}
           {hashtags.length > 0 && (
@@ -401,6 +418,7 @@ function makeStyles(c: AppColors) {
     captionText: { color: c.textBody, fontSize: 13, lineHeight: 19 },
     captionAuthor: { fontWeight: '700', color: c.text },
     captionLink: { color: c.primary2, textDecorationLine: 'underline' },
+    captionMention: { color: c.primary2, fontWeight: '700' },
     hashtagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
     hashtagChip: {
       backgroundColor: c.primary2 + '1A',
