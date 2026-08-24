@@ -265,15 +265,13 @@ export default function BroadcastScreen() {
       activity_title: postType === 'record' ? activityTitle.trim() || null : null,
     })).error;
 
-    if (insertError && (insertError.code === 'PGRST204' || insertError.message.includes('image_urls'))) {
-      console.warn('[post] フォールバック投稿');
+    if (insertError) {
+      console.warn('[post] フォールバック投稿:', insertError.message);
       insertError = (await supabase.from('posts').insert({
         user_id: user.id,
         content: postText,
         hashtags,
         image_url: imageUrls[0] ?? null,
-        post_type: postType,
-        activity_title: postType === 'record' ? activityTitle.trim() || null : null,
       })).error;
     }
 
