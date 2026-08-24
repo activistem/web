@@ -34,6 +34,8 @@ type Post = {
   created_at: string;
   image_url: string | null;
   image_urls: string[];
+  post_type: 'post' | 'record';
+  activity_title: string | null;
   profiles: {
     full_name: string;
     username: string;
@@ -90,6 +92,8 @@ async function uploadImages(
 
 export default function BroadcastScreen() {
   const [postText, setPostText] = useState('');
+  const [postType, setPostType] = useState<'post' | 'record'>('post');
+  const [activityTitle, setActivityTitle] = useState('');
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -112,12 +116,11 @@ export default function BroadcastScreen() {
     // （SELECT * はカラム不存在でもエラーにならず黙って省略するため、明示列挙が必要）
     let { data, error } = await supabase
       .from('posts')
-      .select('id, user_id, content, hashtags, likes_count, comments_count, shares_count, created_at, image_url, image_urls, profiles(full_name, username, role, avatar_color, avatar_url)')
+      .select('id, user_id, content, hashtags, likes_count, comments_count, shares_count, created_at, image_url, image_urls, post_type, activity_title, profiles(full_name, username, role, avatar_color, avatar_url)')
       .order('created_at', { ascending: false })
       .limit(50);
 
     if (error) {
-      // image_urls カラムが未追加の環境向けフォールバック
       console.warn('[fetchPosts] 失敗、フォールバック:', error.message, error.code);
       const fallback = await supabase
         .from('posts')
@@ -131,7 +134,7 @@ export default function BroadcastScreen() {
       data = fallback.data as any;
     }
 
-    if (data) setPosts(data.map((p: any) => ({ ...p, image_urls: p.image_urls ?? [] })) as Post[]);
+    if (data) setPosts(data.map((p: any) => ({ ...p, image_urls: p.image_urls ?? [], post_type: p.post_type ?? 'post', activity_title: p.activity_title ?? null })) as Post[]);
   }, []);
 
   useEffect(() => {
@@ -249,16 +252,19 @@ export default function BroadcastScreen() {
       hashtags,
       image_url: imageUrls[0] ?? null,
       image_urls: imageUrls,
+      post_type: postType,
+      activity_title: postType === 'record' ? activityTitle.trim() || null : null,
     })).error;
 
-    // image_urls カラム未追加なら除いて再投稿
     if (insertError && (insertError.code === 'PGRST204' || insertError.message.includes('image_urls'))) {
-      console.warn('[post] image_urls カラム未追加、フォールバック投稿');
+      console.warn('[post] フォールバック投稿');
       insertError = (await supabase.from('posts').insert({
         user_id: user.id,
         content: postText,
         hashtags,
         image_url: imageUrls[0] ?? null,
+        post_type: postType,
+        activity_title: postType === 'record' ? activityTitle.trim() || null : null,
       })).error;
     }
 
@@ -268,12 +274,14 @@ export default function BroadcastScreen() {
       Alert.alert('投稿エラー', insertError.message);
     } else {
       setPostText('');
+      setActivityTitle('');
+      setPostType('post');
       setSelectedImages([]);
       await fetchPosts();
     }
   };
 
-  const canPost = postText.trim().length > 0 && !posting;
+  const canPost = postText.trim().length > 0 && !posting && (postType === 'post' || activityTitle.trim().length > 0);
 
   const postCreationBox = (
     <View>
@@ -283,9 +291,37 @@ export default function BroadcastScreen() {
       </View>
 
       <View style={styles.postBox}>
+        {/* 投稿タイプ切り替え */}
+        <View style={styles.typeToggle}>
+          <TouchableOpacity
+            style={[styles.typeBtn, postType === 'post' && styles.typeBtnActive]}
+            onPress={() => setPostType('post')}
+          >
+            <Text style={[styles.typeBtnText, postType === 'post' && styles.typeBtnTextActive]}>📢 通常投稿</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.typeBtn, postType === 'record' && styles.typeBtnActiveRecord]}
+            onPress={() => setPostType('record')}
+          >
+            <Text style={[styles.typeBtnText, postType === 'record' && styles.typeBtnTextActive]}>🏅 活動実績</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* 実績タイトル（実績投稿のみ） */}
+        {postType === 'record' && (
+          <TextInput
+            style={styles.titleInput}
+            placeholder="活動名・タイトル（必須）"
+            placeholderTextColor="rgba(255,255,255,0.25)"
+            value={activityTitle}
+            onChangeText={setActivityTitle}
+            maxLength={80}
+          />
+        )}
+
         <TextInput
           style={styles.postInput}
-          placeholder="今日の活動や気づきをシェアしましょう... (#タグ も使えます)"
+          placeholder={postType === 'record' ? '成果・学びを書きましょう...' : '今日の活動や気づきをシェアしましょう... (#タグ も使えます)'}
           placeholderTextColor="rgba(255,255,255,0.2)"
           value={postText}
           onChangeText={setPostText}
@@ -370,6 +406,8 @@ export default function BroadcastScreen() {
             authorId={post.user_id}
             currentUserId={currentUserId ?? undefined}
             imageUrls={post.image_urls?.length ? post.image_urls : post.image_url ? [post.image_url] : []}
+            postType={post.post_type ?? 'post'}
+            activityTitle={post.activity_title ?? undefined}
             onDelete={currentUserId && post.user_id === currentUserId
               ? () => handleDelete(post)
               : undefined}
@@ -416,6 +454,13 @@ function makeStyles(c: AppColors) {
       marginHorizontal: 16,
       marginBottom: 20,
     },
+    typeToggle: { flexDirection: 'row', gap: 6, marginBottom: 12 },
+    typeBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, borderWidth: 1, borderColor: `${c.glassBorder}`, backgroundColor: 'transparent' },
+    typeBtnActive: { backgroundColor: c.primary, borderColor: c.primary },
+    typeBtnActiveRecord: { backgroundColor: '#F59E0B', borderColor: '#F59E0B' },
+    typeBtnText: { fontSize: 12, fontWeight: '600', color: c.muted },
+    typeBtnTextActive: { color: '#fff' },
+    titleInput: { color: c.text, fontSize: 16, fontWeight: '700', borderBottomWidth: 1, borderBottomColor: `${c.primary}66`, paddingVertical: 6, marginBottom: 10 },
     postInput: { color: c.text, fontSize: 14, lineHeight: 22, minHeight: 72, marginBottom: 10 },
     imageStrip: { flexDirection: 'row', gap: 8, marginBottom: 10, flexWrap: 'wrap' },
     thumbWrap: { position: 'relative', width: 80, height: 80, borderRadius: 8, overflow: 'hidden' },

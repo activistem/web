@@ -39,6 +39,8 @@ type FeedPostProps = {
   imageUrl?: string;
   imageUrls?: string[];
   visible?: boolean;
+  postType?: 'post' | 'record';
+  activityTitle?: string;
 };
 
 function toThumb(url: string, _width = 800): string {
@@ -143,11 +145,14 @@ const FeedPost = React.memo(function FeedPost({
   imageUrl,
   imageUrls,
   visible = true,
+  postType = 'post',
+  activityTitle,
 }: FeedPostProps) {
   const colors = useColors();
   const [menuVisible, setMenuVisible] = useState(false);
   const displayUrls = imageUrls?.length ? imageUrls : imageUrl ? [imageUrl] : [];
   const ringColor = avatarColor ?? colors.primary;
+  const isRecord = postType === 'record';
 
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
@@ -161,7 +166,19 @@ const FeedPost = React.memo(function FeedPost({
   };
 
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, isRecord && styles.cardRecord]}>
+      {/* 実績バッジ */}
+      {isRecord && (
+        <View style={styles.recordBanner}>
+          <Text style={styles.recordBannerText}>🏅 活動実績</Text>
+        </View>
+      )}
+
+      {/* 実績タイトル */}
+      {isRecord && activityTitle ? (
+        <Text style={styles.recordTitle}>{activityTitle}</Text>
+      ) : null}
+
       {/* ヘッダー */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -205,9 +222,12 @@ const FeedPost = React.memo(function FeedPost({
       {/* キャプション */}
       {(body.length > 0 || hashtags.length > 0) && (
         <View style={styles.captionArea}>
+          {isRecord && body.length > 0 && (
+            <Text style={styles.recordBodyLabel}>成果・学び</Text>
+          )}
           {body.length > 0 && (
             <Text style={styles.captionText}>
-              <Text style={styles.captionAuthor}>{authorName} </Text>
+              {!isRecord && <Text style={styles.captionAuthor}>{authorName} </Text>}
               {parseLinks(body).map((part, i) =>
                 part.isUrl ? (
                   <Text
@@ -284,6 +304,40 @@ function makeStyles(c: AppColors) {
       borderBottomColor: c.divider,
       marginBottom: 6,
       paddingBottom: 4,
+    },
+    cardRecord: {
+      borderLeftWidth: 3,
+      borderLeftColor: '#F59E0B',
+    },
+    recordBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: PAD,
+      paddingTop: 10,
+      paddingBottom: 2,
+    },
+    recordBannerText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: '#F59E0B',
+      letterSpacing: 0.5,
+    },
+    recordTitle: {
+      fontSize: 17,
+      fontWeight: '900',
+      color: c.text,
+      paddingHorizontal: PAD,
+      paddingTop: 4,
+      paddingBottom: 6,
+      lineHeight: 24,
+    },
+    recordBodyLabel: {
+      fontSize: 10,
+      fontWeight: '700',
+      color: c.overlay45,
+      letterSpacing: 0.8,
+      textTransform: 'uppercase',
+      marginBottom: 4,
     },
     header: {
       flexDirection: 'row',

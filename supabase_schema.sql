@@ -31,8 +31,13 @@ create table if not exists posts (
   likes_count    int         not null default 0,
   comments_count int         not null default 0,
   shares_count   int         not null default 0,
+  post_type      text        not null default 'post' check (post_type in ('post', 'record')),
+  activity_title text        check (char_length(activity_title) <= 80),
   created_at     timestamptz not null default now()
 );
+-- 既存DBへのカラム追加（再実行時は無視される）
+alter table posts add column if not exists post_type text not null default 'post' check (post_type in ('post', 'record'));
+alter table posts add column if not exists activity_title text check (char_length(activity_title) <= 80);
 
 -- post_likes
 create table if not exists post_likes (
