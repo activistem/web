@@ -57,18 +57,19 @@ function timeAgo(isoString: string): string {
 
 // 1枚分を圧縮して Storage へアップロード
 async function uploadOne(localUri: string, userId: string, index: number): Promise<string> {
-  const context = ImageManipulator.manipulate(localUri);
-  context.resize({ width: 1200 });
-  const imageRef = await context.renderAsync();
+  // resize() はチェーンの戻り値を使う必要がある（捨てるとリサイズ未適用になる）
+  const imageRef = await ImageManipulator.manipulate(localUri)
+    .resize({ width: 1200 })
+    .renderAsync();
   const compressed = await imageRef.saveAsync({ compress: 0.75, format: SaveFormat.JPEG });
 
   const response = await fetch(compressed.uri);
-  const arrayBuffer = await response.arrayBuffer();
+  const blob = await response.blob();
   const fileName = `${userId}/${Date.now()}_${index}.jpg`;
 
   const { error } = await supabase.storage
     .from('post-images')
-    .upload(fileName, arrayBuffer, { contentType: 'image/jpeg', upsert: false });
+    .upload(fileName, blob, { contentType: 'image/jpeg', upsert: false });
 
   if (error) throw new Error(`画像${index + 1}: ${error.message}`);
 
