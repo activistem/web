@@ -57,14 +57,22 @@ function timeAgo(isoString: string): string {
 
 // 1枚分を圧縮して Storage へアップロード
 async function uploadOne(localUri: string, userId: string, index: number): Promise<string> {
-  // resize() はチェーンの戻り値を使う必要がある（捨てるとリサイズ未適用になる）
   const imageRef = await ImageManipulator.manipulate(localUri)
     .resize({ width: 1200 })
     .renderAsync();
   const compressed = await imageRef.saveAsync({ compress: 0.75, format: SaveFormat.JPEG });
 
+  // blob URLを fetch した直後に revoke してメモリを解放
   const response = await fetch(compressed.uri);
   const blob = await response.blob();
+  if (compressed.uri.startsWith('blob:')) {
+    URL.revokeObjectURL(compressed.uri);
+  }
+
+  // web では canvas のピクセルバッファも明示的に解放
+  const canvas = (imageRef as any).canvas as HTMLCanvasElement | undefined;
+  if (canvas) { canvas.width = 0; canvas.height = 0; }
+
   const fileName = `${userId}/${Date.now()}_${index}.jpg`;
 
   const { error } = await supabase.storage
