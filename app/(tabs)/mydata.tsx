@@ -42,6 +42,13 @@ type Note = {
   created_at: string;
 };
 
+type ActivityRecord = {
+  id: string;
+  activity_title: string | null;
+  content: string;
+  created_at: string;
+};
+
 type ChatSession = {
   id: string;
   title: string;
@@ -172,6 +179,13 @@ export default function MyDataScreen() {
   const [noteContent, setNoteContent] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
+  // 活動記録
+  const [records, setRecords] = useState<ActivityRecord[]>([]);
+  const [loadingRecords, setLoadingRecords] = useState(false);
+  const [recordTitle, setRecordTitle] = useState('');
+  const [recordContent, setRecordContent] = useState('');
+  const [recordPosting, setRecordPosting] = useState(false);
+
   const fetchNotes = useCallback(async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
@@ -188,6 +202,52 @@ export default function MyDataScreen() {
   useEffect(() => {
     if (activeTab === 'record') fetchNotes();
   }, [activeTab, fetchNotes]);
+
+  const fetchRecords = useCallback(async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    setLoadingRecords(true);
+    const { data } = await supabase
+      .from('posts')
+      .select('id, activity_title, content, created_at')
+      .eq('user_id', user.id)
+      .eq('post_type', 'record')
+      .order('created_at', { ascending: false });
+    if (data) setRecords(data as ActivityRecord[]);
+    setLoadingRecords(false);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'activity') fetchRecords();
+  }, [activeTab, fetchRecords]);
+
+  const handleSaveRecord = async () => {
+    if (!recordTitle.trim() || !recordContent.trim()) return;
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    setRecordPosting(true);
+    const { data, error } = await supabase
+      .from('posts')
+      .insert({
+        user_id: user.id,
+        content: recordContent.trim(),
+        hashtags: [],
+        post_type: 'record',
+        activity_title: recordTitle.trim(),
+      })
+      .select('id, activity_title, content, created_at')
+      .single();
+    setRecordPosting(false);
+    if (error) {
+      Alert.alert('保存失敗', error.message);
+      return;
+    }
+    if (data) {
+      setRecords(prev => [data as ActivityRecord, ...prev]);
+      setRecordTitle('');
+      setRecordContent('');
+    }
+  };
 
   const handleSaveNote = async () => {
     if (!noteContent.trim()) return;
@@ -1057,12 +1117,66 @@ export default function MyDataScreen() {
 
       {/* ══ 活動記録タブ ══ */}
       {activeTab === 'activity' && (
-        <View style={styles.placeholder}>
-          <Text style={styles.placeholderEmoji}>📊</Text>
-          <Text style={styles.placeholderText}>
-            活動記録は近日公開予定です。{'\n'}あなたの活動履歴をまとめて{'\n'}振り返れるようになります。
-          </Text>
-        </View>
+        <ScrollView
+          style={styles.profileScroll}
+          contentContainerStyle={styles.noteScrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.noteTemplate}>
+            <Text style={styles.noteTemplateTitle}>🏅 活動実績を追加</Text>
+            <TextInput
+              style={styles.fieldInput}
+              value={recordTitle}
+              onChangeText={setRecordTitle}
+              placeholder="活動名・タイトル（必須）"
+              placeholderTextColor={colors.overlay30}
+              maxLength={80}
+              returnKeyType="next"
+            />
+            <TextInput
+              style={[styles.noteMemoInput, { marginTop: 10 }]}
+              value={recordContent}
+              onChangeText={setRecordContent}
+              placeholder="成果・学びを書きましょう..."
+              placeholderTextColor={colors.overlay30}
+              multiline
+              numberOfLines={5}
+              textAlignVertical="top"
+              maxLength={500}
+            />
+            <View style={styles.noteSaveRow}>
+              <Text style={styles.noteCharCount}>{recordContent.length} / 500</Text>
+              <TouchableOpacity
+                style={[styles.noteSaveBtn, (!recordTitle.trim() || !recordContent.trim() || recordPosting) && styles.noteSaveBtnDisabled]}
+                onPress={handleSaveRecord}
+                disabled={!recordTitle.trim() || !recordContent.trim() || recordPosting}
+              >
+                {recordPosting
+                  ? <ActivityIndicator color="#fff" size="small" />
+                  : <Text style={styles.noteSaveBtnText}>投稿する</Text>}
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.recordHint}>✓ タイムラインにも自動で投稿されます</Text>
+          </View>
+
+          {loadingRecords ? (
+            <ActivityIndicator color={colors.primary} style={{ marginTop: 16 }} />
+          ) : records.length > 0 ? (
+            <>
+              <Text style={styles.notePastTitle}>過去の実績</Text>
+              {records.map(record => (
+                <View key={record.id} style={styles.recordCard}>
+                  <Text style={styles.recordCardTitle}>{record.activity_title ?? '(タイトルなし)'}</Text>
+                  <Text style={styles.noteCardContent}>{record.content}</Text>
+                  <Text style={styles.recordCardDate}>
+                    {new Date(record.created_at).toLocaleDateString('ja-JP')}
+                  </Text>
+                </View>
+              ))}
+            </>
+          ) : null}
+        </ScrollView>
       )}
 
       {/* ══ ノートタブ ══ */}
@@ -1445,5 +1559,13 @@ function makeStyles(c: AppColors) {
     noteCardDate: { color: c.text, fontWeight: '700', fontSize: 13 },
     noteCardDeleteBtn: { color: c.overlay30, fontSize: 12 },
     noteCardContent: { color: c.textBody, fontSize: 14, lineHeight: 22 },
+    recordHint: { color: c.muted, fontSize: 11, marginTop: 8 },
+    recordCard: {
+      backgroundColor: c.card, borderWidth: 1, borderColor: c.cardBorder,
+      borderLeftWidth: 3, borderLeftColor: '#F59E0B',
+      borderRadius: 12, padding: 14, marginBottom: 10,
+    },
+    recordCardTitle: { color: c.text, fontWeight: '700', fontSize: 14, marginBottom: 6 },
+    recordCardDate: { color: c.muted, fontSize: 11, marginTop: 6 },
   });
 }

@@ -109,8 +109,6 @@ async function uploadImages(
 
 export default function BroadcastScreen() {
   const [postText, setPostText] = useState('');
-  const [postType, setPostType] = useState<'post' | 'record'>('post');
-  const [activityTitle, setActivityTitle] = useState('');
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionResults, setMentionResults] = useState<MentionProfile[]>([]);
   const [mentionSearching, setMentionSearching] = useState(false);
@@ -306,8 +304,7 @@ export default function BroadcastScreen() {
       hashtags,
       image_url: imageUrls[0] ?? null,
       image_urls: imageUrls,
-      post_type: postType,
-      activity_title: postType === 'record' ? activityTitle.trim() || null : null,
+      post_type: 'post',
     })).error;
 
     if (insertError) {
@@ -322,18 +319,15 @@ export default function BroadcastScreen() {
 
     setPosting(false);
     if (insertError) {
-      console.error('[post] insert エラー:', insertError.message, insertError.code);
       Alert.alert('投稿エラー', insertError.message);
     } else {
       setPostText('');
-      setActivityTitle('');
-      setPostType('post');
       setSelectedImages([]);
       await fetchPosts();
     }
   };
 
-  const canPost = postText.trim().length > 0 && !posting && (postType === 'post' || activityTitle.trim().length > 0);
+  const canPost = postText.trim().length > 0 && !posting;
 
   const postCreationBox = (
     <View>
@@ -343,34 +337,6 @@ export default function BroadcastScreen() {
       </View>
 
       <View style={styles.postBox}>
-        {/* 投稿タイプ切り替え */}
-        <View style={styles.typeToggle}>
-          <TouchableOpacity
-            style={[styles.typeBtn, postType === 'post' && styles.typeBtnActive]}
-            onPress={() => setPostType('post')}
-          >
-            <Text style={[styles.typeBtnText, postType === 'post' && styles.typeBtnTextActive]}>📢 通常投稿</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.typeBtn, postType === 'record' && styles.typeBtnActiveRecord]}
-            onPress={() => setPostType('record')}
-          >
-            <Text style={[styles.typeBtnText, postType === 'record' && styles.typeBtnTextActive]}>🏅 活動実績</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* 実績タイトル（実績投稿のみ） */}
-        {postType === 'record' && (
-          <TextInput
-            style={styles.titleInput}
-            placeholder="活動名・タイトル（必須）"
-            placeholderTextColor="rgba(255,255,255,0.25)"
-            value={activityTitle}
-            onChangeText={setActivityTitle}
-            maxLength={80}
-          />
-        )}
-
         {/* メンション候補ドロップダウン */}
         {mentionQuery !== null && (mentionSearching || mentionResults.length > 0) && (
           <View style={styles.mentionDropdown}>
@@ -395,7 +361,7 @@ export default function BroadcastScreen() {
 
         <TextInput
           style={styles.postInput}
-          placeholder={postType === 'record' ? '成果・学びを書きましょう...' : '今日の活動や気づきをシェアしましょう... (@メンション #タグ も使えます)'}
+          placeholder="今日の活動や気づきをシェアしましょう... (@メンション #タグ も使えます)"
           placeholderTextColor="rgba(255,255,255,0.2)"
           value={postText}
           onChangeText={(text) => { setPostText(text); detectMention(text); }}
@@ -535,13 +501,6 @@ function makeStyles(c: AppColors) {
     mentionAvatarText: { color: '#fff', fontWeight: '700', fontSize: 12 },
     mentionName: { fontSize: 13, fontWeight: '600', color: c.text },
     mentionUsername: { fontSize: 11, color: c.muted },
-    typeToggle: { flexDirection: 'row', gap: 6, marginBottom: 12 },
-    typeBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, borderWidth: 1, borderColor: `${c.glassBorder}`, backgroundColor: 'transparent' },
-    typeBtnActive: { backgroundColor: c.primary, borderColor: c.primary },
-    typeBtnActiveRecord: { backgroundColor: '#F59E0B', borderColor: '#F59E0B' },
-    typeBtnText: { fontSize: 12, fontWeight: '600', color: c.muted },
-    typeBtnTextActive: { color: '#fff' },
-    titleInput: { color: c.text, fontSize: 16, fontWeight: '700', borderBottomWidth: 1, borderBottomColor: `${c.primary}66`, paddingVertical: 6, marginBottom: 10 },
     postInput: { color: c.text, fontSize: 14, lineHeight: 22, minHeight: 72, marginBottom: 10 },
     imageStrip: { flexDirection: 'row', gap: 8, marginBottom: 10, flexWrap: 'wrap' },
     thumbWrap: { position: 'relative', width: 80, height: 80, borderRadius: 8, overflow: 'hidden' },
